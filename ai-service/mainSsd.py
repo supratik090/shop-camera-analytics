@@ -222,6 +222,37 @@ def mjpeg_stream(url):
                 continue
 
 
+def rtsp_stream(url):
+    logger.info("Connecting to RTSP stream...")
+    capture = cv2.VideoCapture(url)
+
+    if not capture.isOpened():
+        logger.error("❌ RTSP stream failed to open")
+        return
+
+    logger.info("✅ RTSP stream connected")
+
+    try:
+        while True:
+            ret, frame = capture.read()
+            if not ret or frame is None:
+                logger.warning("⚠️ RTSP frame read failed")
+                break
+
+            yield frame
+    finally:
+        capture.release()
+
+
+def open_stream(url):
+    normalized_url = url.strip().lower()
+
+    if normalized_url.startswith(("rtsp://", "rtsps://")):
+        return rtsp_stream(url)
+
+    return mjpeg_stream(url)
+
+
 # ================= START FLASK SERVER =================
 threading.Thread(
     target=lambda: app.run(
@@ -236,7 +267,7 @@ threading.Thread(
 # ================= MAIN LOOP =================
 while True:
     try:
-        for frame in mjpeg_stream(STREAM_URL):
+        for frame in open_stream(STREAM_URL):
 
             frame_count += 1
             if frame_count % SKIP_FRAMES != 0:

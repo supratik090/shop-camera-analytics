@@ -97,7 +97,7 @@ The AI service reads its configuration from [ai-service/mainSsd.properties](/Use
 ### Stream
 
 - `STREAM_URL`
-  Source MJPEG camera URL consumed by the AI service.
+  Source camera URL consumed by the AI service. Use your existing HTTP MJPEG URL or provide an `rtsp://` or `rtsps://` feed and the service will switch to OpenCV RTSP capture automatically.
 - `FRAME_WIDTH`
   Width used when resizing the incoming frame before detection and drawing.
 - `FRAME_HEIGHT`
@@ -174,4 +174,4 @@ The backend uses `backend/.env` and expects:
 
 - If the frontend loads but shows no sessions, first confirm MongoDB is reachable and the backend is running on port `5010`.
 - If the video does not appear, confirm the AI service is running and `FLASK_PORT` matches the frontend image URL.
-- If no sessions are being created, check `STREAM_URL`, entry-zone coordinates, and timing properties in `ai-service/mainSsd.properties`.
+- If no sessions are being created, check `STREAM_URL`, entry-zone coordinates, and timing properties in `ai-service/mainSsd.properties`. For RTSP feeds, also verify the stream is reachable from the machine running `ai-service`.
