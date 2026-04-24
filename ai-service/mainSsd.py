@@ -92,7 +92,10 @@ FRAME_HEIGHT = get_int(CONFIG, "FRAME_HEIGHT")
 
 # -------- STAFF ZONE --------
 IS_STAFF_DETECTION_ENABLED = get_bool(CONFIG, "IS_STAFF_DETECTION_ENABLED")
-STAFF_ZONE_Y_MAX = get_int(CONFIG, "STAFF_ZONE_Y_MAX")
+STAFF_ZONE_START_X = get_int(CONFIG, "STAFF_ZONE_START_X")
+STAFF_ZONE_END_X = get_int(CONFIG, "STAFF_ZONE_END_X")
+STAFF_ZONE_START_Y = get_int(CONFIG, "STAFF_ZONE_START_Y")
+STAFF_ZONE_END_Y = get_int(CONFIG, "STAFF_ZONE_END_Y")
 STAFF_MIN_FRAMES = get_int(CONFIG, "STAFF_MIN_FRAMES")
 
 # -------- ENTRY ZONE --------
@@ -400,8 +403,13 @@ while True:
                 person["cy"] = cy
 
                 # ================= STAFF =================
+                in_staff_zone = (
+                    STAFF_ZONE_START_X <= cx <= STAFF_ZONE_END_X and
+                    STAFF_ZONE_START_Y <= cy <= STAFF_ZONE_END_Y
+                )
+
                 if IS_STAFF_DETECTION_ENABLED:
-                    if cy < STAFF_ZONE_Y_MAX:
+                    if in_staff_zone:
                         person["staff_frames"] += 1
                         if person["staff_frames"] > STAFF_MIN_FRAMES:
                             person["is_staff"] = True
@@ -552,13 +560,25 @@ while True:
                 2
             )
 
-            # ================= STAFF ZONE LINE =================
+            # ================= STAFF ZONE =================
             if IS_STAFF_DETECTION_ENABLED:
-                cv2.line(frame, (0, STAFF_ZONE_Y_MAX), (FRAME_WIDTH, STAFF_ZONE_Y_MAX),
-                         (255, 0, 0), 2)
+                cv2.rectangle(
+                    frame,
+                    (STAFF_ZONE_START_X, STAFF_ZONE_START_Y),
+                    (STAFF_ZONE_END_X, STAFF_ZONE_END_Y),
+                    (255, 0, 0),
+                    2
+                )
 
-                cv2.putText(frame, "STAFF ZONE", (10, STAFF_ZONE_Y_MAX - 10),
-                            cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255,0,0), 2)
+                cv2.putText(
+                    frame,
+                    "STAFF ZONE",
+                    (STAFF_ZONE_START_X + 10, max(20, STAFF_ZONE_START_Y - 10)),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    0.5,
+                    (255, 0, 0),
+                    2
+                )
 
             # ================= COUNTERS =================
             inside = IN_COUNT - OUT_COUNT

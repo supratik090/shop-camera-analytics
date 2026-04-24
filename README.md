@@ -57,6 +57,17 @@ python3 mainSsd.py
 
 The AI stream server starts on `http://localhost:7060/video`.
 
+### Optional: draw zones visually
+
+If you want to configure the staff zone and entry zone by drawing boxes on top of the video instead of typing coordinates manually:
+
+```bash
+cd ai-service
+python3 configure_zones.py
+```
+
+The script opens one frame from the configured `STREAM_URL`, lets the user draw the `staff` and `entry` rectangles with the mouse, and writes the resulting values back into [ai-service/mainSsd.properties](/Users/supratikde/Desktop/DEV/ai-shop-analytics/ai-service/mainSsd.properties).
+
 ### 3. Start the frontend
 
 ```bash
@@ -107,10 +118,18 @@ The AI service reads its configuration from [ai-service/mainSsd.properties](/Use
 
 - `IS_STAFF_DETECTION_ENABLED`
   Turns staff filtering on or off. Use `true` to exclude people who stay in the configured staff zone, or `false` to disable staff detection entirely.
-- `STAFF_ZONE_Y_MAX`
-  Y-coordinate threshold for the top staff-only region.
+- `STAFF_ZONE_START_X`
+  Left X boundary of the staff zone rectangle.
+- `STAFF_ZONE_END_X`
+  Right X boundary of the staff zone rectangle.
+- `STAFF_ZONE_START_Y`
+  Top Y boundary of the staff zone rectangle.
+- `STAFF_ZONE_END_Y`
+  Bottom Y boundary of the staff zone rectangle.
 - `STAFF_MIN_FRAMES`
   Number of consecutive frames a tracked person must remain in the staff zone before being marked as staff and ignored by shopper logic.
+
+These four staff-zone coordinates define a full rectangle, so the staff zone can overlap the entry zone when needed. When staff detection is enabled, the staff-zone rule is evaluated independently and takes precedence once a person is classified as staff.
 
 ### Entry zone
 
