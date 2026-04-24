@@ -114,7 +114,9 @@ LOST_BUFFER_TIME = get_int(CONFIG, "LOST_BUFFER_TIME")
 
 # -------- API --------
 SESSION_API_URL = CONFIG["SESSION_API_URL"]
+PERSON_ID_API_URL = CONFIG["PERSON_ID_API_URL"]
 CAMERA_ID = CONFIG["CAMERA_ID"]
+PATH_SAMPLE_INTERVAL_SEC = get_int(CONFIG, "PATH_SAMPLE_INTERVAL_SEC")
 
 # ================= MOBILENET SSD =================
 prototxt = os.path.join(BASE_DIR, CONFIG["PROTOTXT"])
@@ -164,16 +166,45 @@ def is_same_person(cx1, cy1, cx2, cy2):
     dist = ((cx1 - cx2)**2 + (cy1 - cy2)**2) ** 0.5
     return dist < REASSOCIATE_DISTANCE
 
-def send_session(person_id, entry_time, exit_time, image_path=None):
+def get_next_person_id():
+    try:
+        res = requests.get(PERSON_ID_API_URL, timeout=2)
+        if res.status_code != 200:
+            logger.warning(f"⚠️ Person ID allocation failed {res.status_code}")
+            return None
+        return int(res.json()["personId"])
+    except Exception as e:
+        logger.error(f"❌ Person ID API error: {e}")
+        return None
+
+
+def sample_path_point(person, current_time):
+    if not person["entry_done"]:
+        return
+
+    last_sample_time = person.get("last_path_sample_time")
+    if last_sample_time is not None and current_time - last_sample_time < PATH_SAMPLE_INTERVAL_SEC:
+        return
+
+    person["path_points"].append({
+        "ts": now(),
+        "x": person["cx"],
+        "y": person["cy"]
+    })
+    person["last_path_sample_time"] = current_time
+
+
+def send_session(person_id, entry_time, exit_time, image_path=None, path_points=None):
     try:
         payload = {
-            "personId": str(person_id),
+            "personId": person_id,
             "entryTime": entry_time,
             "exitTime": exit_time,
             "cameraId": CAMERA_ID,
-            "image": image_path
+            "image": image_path,
+            "path": path_points or []
         }
-        res = requests.post(SESSION_API_URL, json=payload, timeout=2)
+        res = requests.post(SESSION_API_URL, json=payload, timeout=5)
 
         if res.status_code == 200:
             logger.info(f"✅ Session saved for ID={person_id}")
@@ -220,7 +251,8 @@ def finalize_expired_lost_people(current_time):
                 lost_id,
                 person["entry_time"],
                 pending_exit_time,
-                None
+                None,
+                person.get("path_points", [])
             )
 
         del lost_people[lost_id]
@@ -374,13 +406,20 @@ while True:
 
                     if matched_id:
                         people[track_id] = lost_people[matched_id]
+                        people[track_id]["person_id"] = matched_id
                         people[track_id]["exit_mark_time"] = None
                         people[track_id]["pending_exit_time"] = None
                         people[track_id]["exit_done"] = False
                         del lost_people[matched_id]
-                        logger.info(f"🔁 Re-ID {track_id} -> {matched_id}")
+                        logger.info(f"🔁 Re-ID track={track_id} -> person={matched_id}")
                     else:
+                        person_id = get_next_person_id()
+                        if person_id is None:
+                            logger.warning("⚠️ Skipping new track because no person ID could be allocated")
+                            continue
+
                         people[track_id] = {
+                            "person_id": person_id,
                             "first_seen": current_time,
                             "last_seen": current_time,
                             "in_zone": False,
@@ -389,14 +428,17 @@ while True:
                             "entry_time": None,
                             "exit_mark_time": None,
                             "pending_exit_time": None,
+                            "path_points": [],
+                            "last_path_sample_time": None,
                             "cx": cx,
                             "cy": cy,
                             "is_staff": False,
                             "staff_frames": 0
                         }
-                        logger.info(f"👤 New ID={track_id}")
+                        logger.info(f"👤 New ID={person_id} track={track_id}")
 
                 person = people[track_id]
+                person_id = person["person_id"]
 
                 person["last_seen"] = current_time
                 person["cx"] = cx
@@ -435,8 +477,10 @@ while True:
                     if duration >= ENTRY_TIME_SEC and not person["entry_done"]:
                         person["entry_done"] = True
                         person["entry_time"] = now()
+                        person["path_points"] = []
+                        person["last_path_sample_time"] = None
                         IN_COUNT += 1
-                        logger.info(f"🚪 ENTRY | ID={track_id} | IN={IN_COUNT}")
+                        logger.info(f"🚪 ENTRY | ID={person_id} | IN={IN_COUNT}")
 
                     person["exit_mark_time"] = None
 
@@ -451,7 +495,7 @@ while True:
                             if person["entry_done"] and not person["exit_done"]:
                                 person["pending_exit_time"] = now()
                                 move_person_to_lost(
-                                    track_id,
+                                    person_id,
                                     person,
                                     current_time,
                                     "zone_exit",
@@ -460,6 +504,8 @@ while True:
 
                             del people[track_id]
                             continue
+
+                sample_path_point(person, current_time)
 
                 # ================= DRAW =================
                 color = (0,255,0) if in_zone else (0,0,255)
@@ -485,7 +531,7 @@ while True:
                 )
 
                 # 🏷️ LABEL
-                label = f"ID {track_id}"
+                label = f"ID {person_id}"
 
                 if person["entry_done"] and not person["exit_done"]:
                     label += " IN"
@@ -511,7 +557,7 @@ while True:
                         person["pending_exit_time"] = now()
 
                     move_person_to_lost(
-                        tid,
+                        person["person_id"],
                         person,
                         current_time,
                         "track_lost",
