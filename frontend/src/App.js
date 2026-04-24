@@ -32,7 +32,8 @@ function drawOverlay(
   movementPaths,
   showHeatmap,
   showMovementPaths,
-  showCheckpoints
+  showCheckpoints,
+  journeyState
 ) {
   if (!canvas) {
     return;
@@ -109,6 +110,48 @@ function drawOverlay(
       context.fill();
     });
   }
+
+  if (journeyState && journeyState.points && journeyState.points.length > 0) {
+    const visiblePoints = journeyState.points.slice(0, journeyState.visibleCount);
+
+    if (visiblePoints.length > 0) {
+      context.strokeStyle = "rgba(0, 255, 255, 0.95)";
+      context.lineWidth = 3;
+      context.beginPath();
+
+      visiblePoints.forEach((point, index) => {
+        const x = (point.x / SOURCE_FRAME_WIDTH) * canvas.width;
+        const y = (point.y / SOURCE_FRAME_HEIGHT) * canvas.height;
+
+        if (index === 0) {
+          context.moveTo(x, y);
+        } else {
+          context.lineTo(x, y);
+        }
+      });
+
+      context.stroke();
+
+      const headPoint = visiblePoints[visiblePoints.length - 1];
+      const headX = (headPoint.x / SOURCE_FRAME_WIDTH) * canvas.width;
+      const headY = (headPoint.y / SOURCE_FRAME_HEIGHT) * canvas.height;
+
+      context.fillStyle = "rgba(0, 255, 255, 1)";
+      context.beginPath();
+      context.arc(headX, headY, 6, 0, Math.PI * 2);
+      context.fill();
+
+      context.fillStyle = "rgba(0, 0, 0, 0.75)";
+      context.fillRect(12, canvas.height - 42, 220, 28);
+      context.fillStyle = "#ffffff";
+      context.font = "14px sans-serif";
+      context.fillText(
+        `Journey ID ${journeyState.personId} (${visiblePoints.length}/${journeyState.points.length})`,
+        20,
+        canvas.height - 22
+      );
+    }
+  }
 }
 
 function HourlyVisitorsChart({ data }) {
@@ -163,17 +206,102 @@ function HourlyVisitorsChart({ data }) {
   );
 }
 
+function HourlyDurationChart({ data }) {
+  const hours = data?.hours || [];
+  const maxDuration = Math.max(
+    1,
+    ...hours.flatMap((item) => item.sessions.map((session) => session.durationSec))
+  );
+
+  return (
+    <div style={{ marginTop: 24 }}>
+      <h2 style={{ marginBottom: 8 }}>Per-Person Duration Per Hour</h2>
+      <div style={{ marginBottom: 8 }}>
+        Total duration: <strong>{data?.totalDurationSec ?? 0}s</strong>
+      </div>
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: "repeat(24, minmax(20px, 1fr))",
+          gap: 6,
+          alignItems: "end",
+          height: 180,
+          padding: "12px 12px 8px",
+          border: "1px solid #d0d7de",
+          background: "#fcfaf6"
+        }}
+      >
+        {hours.map((item) => (
+          <div
+            key={item.hour}
+            title={`${item.label} - ${item.sessions.length} sessions`}
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              alignItems: "center",
+              justifyContent: "end",
+              height: "100%"
+            }}
+          >
+            <div style={{ fontSize: 11, marginBottom: 4 }}>{item.sessions.length}</div>
+            <div
+              style={{
+                width: "100%",
+                minHeight: 2,
+                height: 120,
+                display: "flex",
+                alignItems: "end",
+                justifyContent: "center",
+                gap: 2
+              }}
+            >
+              {item.sessions.length === 0 ? (
+                <div
+                  style={{
+                    width: "100%",
+                    height: 2,
+                    background: "#eadfce",
+                    borderRadius: 4
+                  }}
+                />
+              ) : (
+                item.sessions.map((session, index) => (
+                  <div
+                    key={`${item.hour}-${session.personId}-${index}`}
+                    title={`ID ${session.personId} - ${session.durationSec}s`}
+                    style={{
+                      width: Math.max(4, Math.floor(18 / item.sessions.length)),
+                      minHeight: 6,
+                      height: `${(session.durationSec / maxDuration) * 120}px`,
+                      background: "#c97b2a",
+                      borderRadius: 3
+                    }}
+                  />
+                ))
+              )}
+            </div>
+            <div style={{ fontSize: 10, marginTop: 6 }}>{String(item.hour).padStart(2, "0")}</div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function App() {
   const [sessions, setSessions] = useState([]);
   const [heatmap, setHeatmap] = useState(null);
   const [movementPaths, setMovementPaths] = useState({ paths: [] });
   const [hourlyVisitors, setHourlyVisitors] = useState({ hours: [], totalVisitors: 0 });
+  const [hourlyDuration, setHourlyDuration] = useState({ hours: [], totalDurationSec: 0 });
   const [selectedDate, setSelectedDate] = useState(() => formatDateInputValue(new Date()));
   const [showHeatmap, setShowHeatmap] = useState(true);
   const [showMovementPaths, setShowMovementPaths] = useState(true);
   const [showCheckpoints, setShowCheckpoints] = useState(false);
   const [showSessions, setShowSessions] = useState(false);
+  const [journeyState, setJourneyState] = useState(null);
   const canvasRef = useRef(null);
+  const journeyAnimationRef = useRef(null);
 
   useEffect(() => {
     const isToday = selectedDate === formatDateInputValue(new Date());
@@ -190,6 +318,13 @@ function App() {
         cameraId: CAMERA_ID
       }
     }).then((res) => setHourlyVisitors(res.data));
+
+    axios.get("http://localhost:5010/analytics/hourly-duration", {
+      params: {
+        date: selectedDate,
+        cameraId: CAMERA_ID
+      }
+    }).then((res) => setHourlyDuration(res.data));
 
     const handleNewSession = (session) => {
       if (!isToday) {
@@ -236,6 +371,13 @@ function App() {
           cameraId: CAMERA_ID
         }
       }).then((res) => setHourlyVisitors(res.data));
+
+      axios.get("http://localhost:5010/analytics/hourly-duration", {
+        params: {
+          date: selectedDate,
+          cameraId: CAMERA_ID
+        }
+      }).then((res) => setHourlyDuration(res.data));
     };
 
     fetchHeatmap();
@@ -258,9 +400,70 @@ function App() {
       movementPaths,
       showHeatmap,
       showMovementPaths,
-      showCheckpoints
+      showCheckpoints,
+      journeyState
     );
-  }, [heatmap, movementPaths, showHeatmap, showMovementPaths, showCheckpoints]);
+  }, [heatmap, movementPaths, showHeatmap, showMovementPaths, showCheckpoints, journeyState]);
+
+  useEffect(() => {
+    return () => {
+      if (journeyAnimationRef.current) {
+        window.clearInterval(journeyAnimationRef.current);
+      }
+    };
+  }, []);
+
+  const playJourney = async (session) => {
+    try {
+      const response = await axios.get(`http://localhost:5010/sessions/${session._id}/path`);
+      const points = response.data.points || [];
+
+      if (journeyAnimationRef.current) {
+        window.clearInterval(journeyAnimationRef.current);
+      }
+
+      if (points.length === 0) {
+        setJourneyState({
+          personId: session.personId,
+          points: [],
+          visibleCount: 0
+        });
+        return;
+      }
+
+      setJourneyState({
+        personId: session.personId,
+        points,
+        visibleCount: 1
+      });
+
+      let visibleCount = 1;
+      journeyAnimationRef.current = window.setInterval(() => {
+        visibleCount += 1;
+        if (visibleCount > points.length) {
+          window.clearInterval(journeyAnimationRef.current);
+          journeyAnimationRef.current = null;
+          return;
+        }
+
+        setJourneyState({
+          personId: session.personId,
+          points,
+          visibleCount
+        });
+      }, 180);
+    } catch (error) {
+      console.error("Failed to load journey", error);
+    }
+  };
+
+  const clearJourney = () => {
+    if (journeyAnimationRef.current) {
+      window.clearInterval(journeyAnimationRef.current);
+      journeyAnimationRef.current = null;
+    }
+    setJourneyState(null);
+  };
 
   return (
     <div style={{ padding: 20 }}>
@@ -346,6 +549,21 @@ function App() {
         >
           {showSessions ? "Hide Sessions" : "Show Sessions"}
         </button>
+        {journeyState && (
+          <button
+            type="button"
+            onClick={clearJourney}
+            style={{
+              marginLeft: 12,
+              padding: "8px 12px",
+              border: "1px solid #d0d7de",
+              background: "#fff5f5",
+              cursor: "pointer"
+            }}
+          >
+            Clear Journey
+          </button>
+        )}
 
         {showSessions && (
           <table border="1" cellPadding="10" style={{ marginTop: 12 }}>
@@ -356,6 +574,7 @@ function App() {
                 <th>Exit</th>
                 <th>Duration</th>
                 <th>Path Points</th>
+                <th>Journey</th>
               </tr>
             </thead>
             <tbody>
@@ -366,6 +585,19 @@ function App() {
                   <td>{new Date(s.exitTime).toLocaleTimeString()}</td>
                   <td>{s.duration}s</td>
                   <td>{s.pathPointCount ?? 0}</td>
+                  <td>
+                    <button
+                      type="button"
+                      onClick={() => playJourney(s)}
+                      disabled={!s.pathPointCount}
+                      style={{
+                        padding: "4px 8px",
+                        cursor: s.pathPointCount ? "pointer" : "not-allowed"
+                      }}
+                    >
+                      Show Journey
+                    </button>
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -374,6 +606,7 @@ function App() {
       </div>
 
       <HourlyVisitorsChart data={hourlyVisitors} />
+      <HourlyDurationChart data={hourlyDuration} />
     </div>
   );
 }

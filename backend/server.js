@@ -112,6 +112,29 @@ app.get("/sessions", async (req, res) => {
   }
 });
 
+app.get("/sessions/:sessionId/path", async (req, res) => {
+  const { sessionId } = req.params;
+
+  try {
+    const points = await SessionPath.find({ sessionId })
+      .sort({ ts: 1 })
+      .lean();
+
+    res.json({
+      sessionId,
+      points: points.map((point) => ({
+        x: point.x,
+        y: point.y,
+        ts: point.ts,
+        personId: point.personId
+      }))
+    });
+  } catch (error) {
+    console.error("Failed to fetch session path", error);
+    res.status(500).json({ error: "Failed to fetch session path" });
+  }
+});
+
 app.get("/analytics/hourly-visitors", async (req, res) => {
   const { start, end } = getDateRange(req.query.date);
   const cameraId = req.query.cameraId;
@@ -158,6 +181,55 @@ app.get("/analytics/hourly-visitors", async (req, res) => {
   } catch (error) {
     console.error("Failed to fetch hourly visitors", error);
     res.status(500).json({ error: "Failed to fetch hourly visitors" });
+  }
+});
+
+app.get("/analytics/hourly-duration", async (req, res) => {
+  const { start, end } = getDateRange(req.query.date);
+  const cameraId = req.query.cameraId;
+  const match = {
+    entryTime: {
+      $gte: start,
+      $lte: end
+    }
+  };
+
+  if (cameraId) {
+    match.cameraId = cameraId;
+  }
+
+  try {
+    const sessions = await Session.find(match)
+      .sort({ entryTime: 1 })
+      .lean();
+
+    const hours = Array.from({ length: 24 }, (_, hour) => ({
+      hour,
+      label: `${String(hour).padStart(2, "0")}:00`,
+      sessions: []
+    }));
+
+    sessions.forEach((session) => {
+      const hour = new Date(session.entryTime).getHours();
+      hours[hour].sessions.push({
+        personId: session.personId,
+        durationSec: Number(session.duration.toFixed(1)),
+        entryTime: session.entryTime,
+        exitTime: session.exitTime
+      });
+    });
+
+    res.json({
+      cameraId: cameraId || null,
+      date: req.query.date || null,
+      totalDurationSec: Number(
+        sessions.reduce((sum, item) => sum + item.duration, 0).toFixed(1)
+      ),
+      hours
+    });
+  } catch (error) {
+    console.error("Failed to fetch hourly duration", error);
+    res.status(500).json({ error: "Failed to fetch hourly duration" });
   }
 });
 
