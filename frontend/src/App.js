@@ -606,7 +606,7 @@ function App() {
       </div>
 
       <HourlyVisitorsChart data={hourlyVisitors} />
-      <HourlyDurationChart data={hourlyDuration} />
+
     </div>
   );
 }
