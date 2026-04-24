@@ -105,6 +105,8 @@ The AI service reads its configuration from [ai-service/mainSsd.properties](/Use
 
 ### Staff zone
 
+- `IS_STAFF_DETECTION_ENABLED`
+  Turns staff filtering on or off. Use `true` to exclude people who stay in the configured staff zone, or `false` to disable staff detection entirely.
 - `STAFF_ZONE_Y_MAX`
   Y-coordinate threshold for the top staff-only region.
 - `STAFF_MIN_FRAMES`

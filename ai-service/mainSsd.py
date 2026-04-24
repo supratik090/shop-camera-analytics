@@ -91,6 +91,7 @@ FRAME_WIDTH = get_int(CONFIG, "FRAME_WIDTH")
 FRAME_HEIGHT = get_int(CONFIG, "FRAME_HEIGHT")
 
 # -------- STAFF ZONE --------
+IS_STAFF_DETECTION_ENABLED = get_bool(CONFIG, "IS_STAFF_DETECTION_ENABLED")
 STAFF_ZONE_Y_MAX = get_int(CONFIG, "STAFF_ZONE_Y_MAX")
 STAFF_MIN_FRAMES = get_int(CONFIG, "STAFF_MIN_FRAMES")
 
@@ -178,6 +179,48 @@ def send_session(person_id, entry_time, exit_time, image_path=None):
 
     except Exception as e:
         logger.error(f"❌ API error: {e}")
+
+
+def move_person_to_lost(person_id, person, current_time, reason, pending_exit_time=None):
+    lost_people[person_id] = {
+        **person,
+        "lost_time": current_time,
+        "cx": person["cx"],
+        "cy": person["cy"],
+        "pending_exit_time": pending_exit_time,
+        "lost_reason": reason
+    }
+    logger.info(f"🕒 Hold lost ID={person_id} reason={reason}")
+
+
+def finalize_expired_lost_people(current_time):
+    global OUT_COUNT
+
+    for lost_id in list(lost_people.keys()):
+        person = lost_people[lost_id]
+
+        if current_time - person["lost_time"] <= LOST_BUFFER_TIME:
+            continue
+
+        pending_exit_time = person.get("pending_exit_time")
+
+        if person["entry_done"] and not person["exit_done"] and pending_exit_time:
+            person["exit_done"] = True
+            OUT_COUNT += 1
+
+            logger.info(
+                f"🚶 EXIT Finalized | ID={lost_id} | "
+                f"reason={person.get('lost_reason', 'unknown')} | OUT={OUT_COUNT}"
+            )
+
+            send_session(
+                lost_id,
+                person["entry_time"],
+                pending_exit_time,
+                None
+            )
+
+        del lost_people[lost_id]
 
 def mjpeg_stream(url):
     logger.info("Connecting to MJPEG stream...")
@@ -320,7 +363,6 @@ while True:
                         old = lost_people[old_id]
 
                         if current_time - old["lost_time"] > LOST_BUFFER_TIME:
-                            del lost_people[old_id]
                             continue
 
                         if is_same_person(cx, cy, old["cx"], old["cy"]):
@@ -329,6 +371,9 @@ while True:
 
                     if matched_id:
                         people[track_id] = lost_people[matched_id]
+                        people[track_id]["exit_mark_time"] = None
+                        people[track_id]["pending_exit_time"] = None
+                        people[track_id]["exit_done"] = False
                         del lost_people[matched_id]
                         logger.info(f"🔁 Re-ID {track_id} -> {matched_id}")
                     else:
@@ -340,6 +385,7 @@ while True:
                             "exit_done": False,
                             "entry_time": None,
                             "exit_mark_time": None,
+                            "pending_exit_time": None,
                             "cx": cx,
                             "cy": cy,
                             "is_staff": False,
@@ -354,15 +400,16 @@ while True:
                 person["cy"] = cy
 
                 # ================= STAFF =================
-                if cy < STAFF_ZONE_Y_MAX:
-                    person["staff_frames"] += 1
-                    if person["staff_frames"] > STAFF_MIN_FRAMES:
-                        person["is_staff"] = True
-                else:
-                    person["staff_frames"] = 0
+                if IS_STAFF_DETECTION_ENABLED:
+                    if cy < STAFF_ZONE_Y_MAX:
+                        person["staff_frames"] += 1
+                        if person["staff_frames"] > STAFF_MIN_FRAMES:
+                            person["is_staff"] = True
+                    else:
+                        person["staff_frames"] = 0
 
-                if person["is_staff"]:
-                    continue
+                    if person["is_staff"]:
+                        continue
 
                 # ================= ZONE =================
                 in_zone = (
@@ -394,17 +441,13 @@ while True:
                         if current_time - person["exit_mark_time"] >= EXIT_TIME_SEC:
 
                             if person["entry_done"] and not person["exit_done"]:
-                                person["exit_done"] = True
-                                OUT_COUNT += 1
-                                exit_time = now()
-
-                                image_path = save_snapshot(frame, track_id)
-
-                                send_session(
+                                person["pending_exit_time"] = now()
+                                move_person_to_lost(
                                     track_id,
-                                    person["entry_time"],
-                                    exit_time,
-                                    image_path
+                                    person,
+                                    current_time,
+                                    "zone_exit",
+                                    person["pending_exit_time"]
                                 )
 
                             del people[track_id]
@@ -457,27 +500,19 @@ while True:
                     person = people[tid]
 
                     if person["entry_done"] and not person["exit_done"]:
-                        person["exit_done"] = True
-                        OUT_COUNT += 1
-                        exit_time = now()
+                        person["pending_exit_time"] = now()
 
-                        logger.info(f"🚶 EXIT (lost) | ID={tid} | OUT={OUT_COUNT}")
-
-                        send_session(
-                            tid,
-                            person["entry_time"],
-                            exit_time,
-                            None
-                        )
-
-                    lost_people[tid] = {
-                        **person,
-                        "lost_time": current_time,
-                        "cx": person["cx"],
-                        "cy": person["cy"]
-                    }
+                    move_person_to_lost(
+                        tid,
+                        person,
+                        current_time,
+                        "track_lost",
+                        person.get("pending_exit_time")
+                    )
 
                     del people[tid]
+
+            finalize_expired_lost_people(current_time)
 
             # ================= DISPLAY =================
 
@@ -518,11 +553,12 @@ while True:
             )
 
             # ================= STAFF ZONE LINE =================
-            cv2.line(frame, (0, STAFF_ZONE_Y_MAX), (FRAME_WIDTH, STAFF_ZONE_Y_MAX),
-                     (255, 0, 0), 2)
+            if IS_STAFF_DETECTION_ENABLED:
+                cv2.line(frame, (0, STAFF_ZONE_Y_MAX), (FRAME_WIDTH, STAFF_ZONE_Y_MAX),
+                         (255, 0, 0), 2)
 
-            cv2.putText(frame, "STAFF ZONE", (10, STAFF_ZONE_Y_MAX - 10),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255,0,0), 2)
+                cv2.putText(frame, "STAFF ZONE", (10, STAFF_ZONE_Y_MAX - 10),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255,0,0), 2)
 
             # ================= COUNTERS =================
             inside = IN_COUNT - OUT_COUNT
